@@ -62,6 +62,31 @@ public class LookupCatalog {
         };
     }
 
+    public java.util.Optional<AbstractLookupEntity> findByCode(LookupType type, String code) {
+        java.util.Optional<? extends AbstractLookupEntity> found = switch (type) {
+            case STATUT -> statutRepository.findByCode(code);
+            case DOCUMENT_TYPE -> documentTypeRepository.findByCode(code);
+            case COLLECTION -> normeCollectionRepository.findByCode(code);
+            case INDUSTRIAL_BRANCH -> industrialBranchRepository.findByCode(code);
+            case PRODUCT_FAMILY -> productFamilyRepository.findByCode(code);
+            case SUB_FAMILY -> subFamilyRepository.findByCode(code);
+            case FILTER1 -> filter1Repository.findByCode(code);
+            case ICS_LEVEL1 -> icsLevel1Repository.findByCode(code);
+            case ICS_LEVEL2 -> icsLevel2Repository.findByCode(code);
+            case ICS_LEVEL3 -> icsLevel3Repository.findByCode(code);
+        };
+        return found.map(AbstractLookupEntity.class::cast);
+    }
+
+    /** Type parent pour la hiérarchie ICS, ou null si le type n'a pas de parent. */
+    public LookupType parentType(LookupType type) {
+        return switch (type) {
+            case ICS_LEVEL2 -> LookupType.ICS_LEVEL1;
+            case ICS_LEVEL3 -> LookupType.ICS_LEVEL2;
+            default -> null;
+        };
+    }
+
     public AbstractLookupEntity newEntity(LookupType type) {
         return switch (type) {
             case STATUT -> new Statut();

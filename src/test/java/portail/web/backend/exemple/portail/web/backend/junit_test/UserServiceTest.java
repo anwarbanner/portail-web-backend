@@ -144,6 +144,26 @@ class UserServiceTest {
                 .hasMessageContaining("Invalid role");
     }
 
+    // ── findIdByUsername ──────────────────────────────────────────────────────
+
+    @Test
+    void findIdByUsername_found_returnsId() {
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+
+        Long id = userService.findIdByUsername("alice");
+
+        assertThat(id).isEqualTo(1L);
+    }
+
+    @Test
+    void findIdByUsername_notFound_throwsResourceNotFoundException() {
+        when(userRepository.findByUsername("unknown")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> userService.findIdByUsername("unknown"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("unknown");
+    }
+
     // ── update ────────────────────────────────────────────────────────────────
 
     @Test

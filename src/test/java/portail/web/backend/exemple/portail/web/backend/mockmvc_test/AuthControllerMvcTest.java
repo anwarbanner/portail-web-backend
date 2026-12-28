@@ -120,6 +120,70 @@ class AuthControllerMvcTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    // ── POST /api/auth/refresh ────────────────────────────────────────────────
+
+    @Test
+    void refresh_tokenValide_retourne200AvecNouveauxTokens() throws Exception {
+        UserDetails ud = new org.springframework.security.core.userdetails.User(
+                "alice", "encoded", List.of(new SimpleGrantedAuthority("ROLE_USER")));
+
+        when(jwtService.extractUsername("old-refresh")).thenReturn("alice");
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(ud);
+        when(jwtService.isRefreshTokenValid("old-refresh", ud)).thenReturn(true);
+        when(jwtService.generateAccessToken(ud)).thenReturn("new-access");
+        when(jwtService.generateRefreshToken(ud)).thenReturn("new-refresh");
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken": "old-refresh"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("new-access"))
+                .andExpect(jsonPath("$.refreshToken").value("new-refresh"))
+                .andExpect(jsonPath("$.username").value("alice"));
+    }
+
+    @Test
+    void refresh_tokenInvalide_retourne401() throws Exception {
+        UserDetails ud = new org.springframework.security.core.userdetails.User(
+                "alice", "encoded", List.of(new SimpleGrantedAuthority("ROLE_USER")));
+
+        when(jwtService.extractUsername("access-token")).thenReturn("alice");
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(ud);
+        when(jwtService.isRefreshTokenValid("access-token", ud)).thenReturn(false);
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken": "access-token"}
+                                """))
+                .andExpect(status().isUnauthorized());
+
+        verify(jwtService, never()).generateAccessToken(any());
+    }
+
+    @Test
+    void refresh_tokenMalforme_retourne401() throws Exception {
+        when(jwtService.extractUsername("garbage"))
+                .thenThrow(new io.jsonwebtoken.MalformedJwtException("bad"));
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken": "garbage"}
+                                """))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void refresh_sansToken_retourne400() throws Exception {
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
     // ── GET /api/auth/me ──────────────────────────────────────────────────────
 
     @Test

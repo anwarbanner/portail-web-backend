@@ -98,4 +98,25 @@ class JwtServiceTest {
         assertNotNull(refresh);
         assertEquals("alice", jwtService.extractUsername(refresh));
     }
+
+    @Test
+    void refreshToken_estRefuseCommeAccessToken() {
+        String refresh = jwtService.generateRefreshToken(userDetails);
+        assertFalse(jwtService.isTokenValid(refresh, userDetails));
+        assertTrue(jwtService.isRefreshTokenValid(refresh, userDetails));
+    }
+
+    @Test
+    void accessToken_estRefuseCommeRefreshToken() {
+        String access = jwtService.generateAccessToken(userDetails);
+        assertFalse(jwtService.isRefreshTokenValid(access, userDetails));
+    }
+
+    @Test
+    void tokenSansType_resteValideCommeAccessToken() {
+        // Jetons émis avant l'ajout du claim token_type
+        String legacy = jwtService.generateToken(Map.of(), userDetails, EXPIRATION_MS);
+        assertTrue(jwtService.isTokenValid(legacy, userDetails));
+        assertFalse(jwtService.isRefreshTokenValid(legacy, userDetails));
+    }
 }

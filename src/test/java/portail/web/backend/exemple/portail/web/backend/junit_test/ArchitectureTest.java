@@ -26,6 +26,7 @@ class ArchitectureTest {
     /**
      * Règle 1 — Nommage des controllers
      *
+     *
      * Toute classe annotée @RestController doit avoir un nom finissant par "Controller".
      * Évite les noms ambigus comme UserEndpoint, AuthAPI, etc.
      */

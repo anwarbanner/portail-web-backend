@@ -230,8 +230,9 @@ Le composant `AbonnementGuard` intercepte chaque téléchargement de PDF :
 | 1 | Tests unitaires | JUnit 5 + Mockito | Services, entités, sécurité | 69 |
 | 2 | Tests contrôleurs | MockMvc + `@WebMvcTest` | Couche HTTP, codes de retour, JSON | 49 |
 | 3 | Tests migration | Testcontainers + PostgreSQL 15 | Migrations Flyway, schéma réel | 11 |
-| 4 | Analyse qualité | SonarQube 9.9 | Bugs, vulnérabilités, code smells, couverture | — |
-| | **Total** | | | **129** |
+| 4 | Tests architecture | ArchUnit 1.3.0 | Règles de couches, nommage, dépendances interdites | 7 |
+| 5 | Analyse qualité | SonarQube 9.9 | Bugs, vulnérabilités, code smells, couverture | — |
+| | **Total** | | | **136** |
 
 ---
 
@@ -336,7 +337,41 @@ testcontainers_test/
 
 ---
 
-### 4. Analyse qualité — SonarQube
+### 4. Tests architecture — ArchUnit
+
+**Package :** `junit_test/ArchitectureTest.java`
+**Technologie :** ArchUnit 1.3.0 (`archunit-junit5`), intégré dans la suite JUnit 5 standard.
+**Portée :** règles structurelles vérifiées sur le bytecode compilé — sans démarrer Spring ni la base de données.
+
+ArchUnit scanne les classes compilées du package `portail.web.backend.exemple.portail.web.backend` (hors tests) et échoue au build si une règle est violée, avec le nom exact de la classe fautive.
+
+```
+junit_test/
+└── ArchitectureTest.java (7 règles)
+    ├── Règle 1 — @RestController → nom finit par "Controller"
+    ├── Règle 2 — @Service       → nom finit par "Service" (sauf UserDetailsServiceImpl)
+    ├── Règle 3 — Controller     → N'accède PAS à Repository directement
+    ├── Règle 4 — Repository     → Ne dépend PAS de Service
+    ├── Règle 5 — package exception → hérite de RuntimeException (unchecked)
+    ├── Règle 6 — package dto    → pas annotés @Service/@Component/@Repository
+    └── Règle 7 — @Mapper        → réside dans un package "mapper"
+```
+
+**Violations détectées et corrigées grâce à ArchUnit :**
+
+| Classe | Violation | Correction |
+|---|---|---|
+| `AuthController` | Appelait `UserRepository.existsByUsername()` directement | Délégué à `UserService.create()` |
+| `AbonnementController` | Appelait `UserRepository.findByUsername()` directement | Délégué à `UserService.findIdByUsername()` |
+
+**Caractéristiques :**
+- Aucun contexte Spring requis — exécution en ~1.6 secondes
+- Intégré automatiquement dans `mvn test` — vérifié à chaque build Jenkins
+- Message d'erreur précis : la classe violant la règle est nommée explicitement
+
+---
+
+### 5. Analyse qualité — SonarQube
 
 **Technologie :** SonarQube 9.9 LTS Community Edition, via `sonar-maven-plugin 4.0.0`.  
 **Portée :** analyse statique du code source + import de la couverture JaCoCo.
@@ -465,7 +500,7 @@ GitHub Push
 │                                                     │
 │  ┌──────────┐  ┌──────────┐  ┌──────────────────┐  │
 │  │  Build   │→ │  Tests   │→ │  Code Coverage   │  │
-│  │          │  │ 191 tests│  │  JaCoCo Report   │  │
+│  │          │  │ 198 tests│  │  JaCoCo Report   │  │
 │  └──────────┘  └──────────┘  └──────────────────┘  │
 │                                        │             │
 │                              ┌─────────▼──────────┐ │
@@ -514,7 +549,7 @@ docker start sonarqube
 
 ```
 Stage 1 : Build          → mvn clean package -DskipTests
-Stage 2 : Tests          → mvn test -P ci  (191 tests JUnit + MockMvc)
+Stage 2 : Tests          → mvn test -P ci  (198 tests : JUnit + MockMvc + ArchUnit)
 Stage 3 : Code Coverage  → mvn verify -P ci  (JaCoCo exec + rapport XML)
 Stage 4 : SonarQube      → mvn sonar:sonar  (token via Jenkins Credentials)
 Stage 5 : Load Test      → JMeter 500 threads × 5 loops = 5 000 requêtes
@@ -563,7 +598,7 @@ Le profil `-P ci` exclut les tests d'infrastructure (qui nécessitent PostgreSQL
 
 ---
 
-### Résultats du dernier build (Build #16 — 2026-06-15)
+### Résultats du dernier build (Build #17 — 2026-06-15)
 
 #### Tests
 
@@ -590,7 +625,8 @@ Le profil `-P ci` exclut les tests d'infrastructure (qui nécessitent PostgreSQL
 | AuthControllerMvcTest | 6 | PASS |
 | PaiementControllerMvcTest | 9 | PASS |
 | AbonnementControllerMvcTest | 10 | PASS |
-| **TOTAL** | **191** | **0 failures, 0 errors** |
+| **ArchitectureTest** *(nouveau)* | **7** | **PASS** |
+| **TOTAL** | **198** | **0 failures, 0 errors** |
 
 #### SonarQube Quality Gate
 
@@ -607,7 +643,7 @@ Le profil `-P ci` exclut les tests d'infrastructure (qui nécessitent PostgreSQL
 |---|---|
 | Total requêtes | 5 000 |
 | Durée | 21 secondes |
-| Débit | 237.7 req/s |
+| Débit | 238.3 req/s |
 | Temps de réponse moyen | 1 176 ms |
 | Temps min | 9 ms |
 | Temps max | 4 344 ms |
@@ -617,11 +653,161 @@ Le profil `-P ci` exclut les tests d'infrastructure (qui nécessitent PostgreSQL
 
 ```
 Build    ✅  SUCCESS
-Tests    ✅  191/191 PASS
+Tests    ✅  198/198 PASS  (dont 7 règles ArchUnit)
 Coverage ✅  Quality Gate PASSED
 SonarQube✅  Analyse uploadée
 JMeter   ✅  5000 req — 0 erreurs
 ```
+
+---
+
+## Déploiement Docker
+
+L'ensemble du projet est conteneurisé avec Docker et orchestré via Docker Compose. Chaque composant tourne dans un conteneur isolé avec un réseau interne partagé.
+
+### Architecture des conteneurs
+
+```
+┌────────────────────────────────────────────────────────────┐
+│                    Docker Compose Stack                     │
+│                                                            │
+│  ┌─────────────────┐   ┌──────────────────┐               │
+│  │  portail-frontend│   │  portail-backend  │               │
+│  │  Nginx + React   │──▶│  Spring Boot 4   │               │
+│  │  Port : 80       │   │  Port : 8081     │               │
+│  └─────────────────┘   └────────┬─────────┘               │
+│         Proxy /api/ ────────────┘                          │
+│                                                            │
+│  ┌─────────────────┐   ┌──────────────────┐               │
+│  │ portail-postgres │   │  portail-pgadmin  │               │
+│  │  PostgreSQL 15   │   │  Interface web    │               │
+│  │  Port : 5432     │   │  Port : 5050     │               │
+│  └─────────────────┘   └──────────────────┘               │
+└────────────────────────────────────────────────────────────┘
+```
+
+### Structure des fichiers Docker
+
+```
+portail web/
+├── docker-compose.yml                     ← orchestration complète
+├── portail-web-backend/
+│   ├── Dockerfile                         ← multi-stage : Maven → JRE Alpine
+│   └── .dockerignore
+└── Web Portal Design for Standards/
+    ├── Dockerfile                         ← multi-stage : Node 22 → Nginx Alpine
+    ├── nginx.conf                         ← SPA routing + proxy /api/
+    └── .dockerignore
+```
+
+### Services Docker
+
+| Conteneur | Image | Port hôte | Rôle |
+|---|---|---|---|
+| `portail-postgres` | `postgres:15-alpine` | 5432 | Base de données PostgreSQL |
+| `portail-backend` | Build local (Maven + JRE 17) | 8081 | API REST Spring Boot |
+| `portail-frontend` | Build local (Node 22 + Nginx) | 80 | Frontend React + proxy API |
+| `portail-pgadmin` | `dpage/pgadmin4` | 5050 | Interface d'administration PostgreSQL |
+
+### Volumes persistants
+
+| Volume | Contenu |
+|---|---|
+| `postgres_data` | Données PostgreSQL (tables, migrations Flyway) |
+| `pdf_storage` | Fichiers PDF des normes uploadés |
+
+### Démarrer la stack complète
+
+```powershell
+cd "portail web"
+
+# Premier démarrage (télécharge les images + compile)
+docker compose up --build
+
+# Démarrages suivants (images déjà buildées)
+docker compose up -d
+```
+
+### Commandes utiles
+
+```powershell
+# Voir les logs en direct
+docker compose logs -f
+
+# Logs d'un seul service
+docker compose logs -f backend
+
+# Statut des conteneurs
+docker compose ps
+
+# Arrêter (conserve les données)
+docker compose down
+
+# Arrêter et supprimer les volumes (repart de zéro)
+docker compose down -v
+
+# Rebuilder uniquement le frontend
+docker compose build frontend && docker compose up -d frontend
+```
+
+### Accès aux services
+
+| Service | URL | Identifiants |
+|---|---|---|
+| **Frontend** | http://localhost | — |
+| **Backend API** | http://localhost:8081 | — |
+| **Swagger UI** | http://localhost:8081/swagger-ui.html | — |
+| **pgAdmin** | http://localhost:5050 | `admin@portail.com` / `admin` |
+
+### Connexion pgAdmin → PostgreSQL
+
+Dans pgAdmin (`http://localhost:5050`) → Clic droit **Servers** → **Register → Server** :
+
+| Onglet | Champ | Valeur |
+|---|---|---|
+| General | Name | `portail-db` |
+| Connection | Host | `postgres` |
+| Connection | Port | `5432` |
+| Connection | Database | `portail_web_db` |
+| Connection | Username | `postgres` |
+| Connection | Password | `postgres` |
+
+### Proxy Nginx
+
+Le frontend Nginx agit comme reverse proxy pour éliminer tout problème CORS :
+
+```
+Navigateur → http://localhost/api/...
+           → Nginx (port 80)
+           → proxy_pass http://backend:8080
+           → Spring Boot API
+```
+
+Les appels API du frontend utilisent des chemins relatifs (`/api/...`), ce qui fonctionne en développement (Vite proxy) comme en production (Nginx proxy) sans aucune configuration supplémentaire.
+
+### Mécanisme de démarrage ordonné
+
+Docker Compose démarre les services dans cet ordre grâce aux `depends_on` :
+
+```
+postgres (healthcheck pg_isready)
+    └── backend (attend que postgres soit healthy)
+            └── frontend (attend que backend soit démarré)
+                pgadmin (attend que postgres soit démarré)
+```
+
+### Variables d'environnement du backend
+
+Toutes les propriétés Spring Boot sont surchargées via des variables d'environnement Docker sans modifier `application.properties` :
+
+| Variable | Valeur Docker | Propriété Spring |
+|---|---|---|
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://postgres:5432/portail_web_db` | `spring.datasource.url` |
+| `SPRING_DATASOURCE_USERNAME` | `postgres` | `spring.datasource.username` |
+| `SPRING_DATASOURCE_PASSWORD` | `postgres` | `spring.datasource.password` |
+| `JWT_SECRET` | *(à changer en production)* | `jwt.secret` |
+| `APP_ADMIN_USERNAME` | `admin` | `app.admin.username` |
+| `APP_ADMIN_PASSWORD` | `admin123` | `app.admin.password` |
 
 ---
 

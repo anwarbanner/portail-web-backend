@@ -1,5 +1,6 @@
 package portail.web.backend.exemple.portail.web.backend.auth;
 
+import io.jsonwebtoken.JwtException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -8,9 +9,11 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.bind.annotation.*;
 import portail.web.backend.exemple.portail.web.backend.auth.dto.AuthRequest;
 import portail.web.backend.exemple.portail.web.backend.auth.dto.AuthResponse;
+import portail.web.backend.exemple.portail.web.backend.auth.dto.RefreshTokenRequest;
 import portail.web.backend.exemple.portail.web.backend.auth.dto.RegisterRequest;
 import portail.web.backend.exemple.portail.web.backend.auth.dto.AuthMeResponse;
 import portail.web.backend.exemple.portail.web.backend.exception.BadRequestException;
@@ -65,6 +68,37 @@ public class AuthController {
             return ResponseEntity.ok(new AuthResponse(accessToken, refreshToken, "Bearer", userDetails.getUsername(), authorities));
         } catch (AuthenticationException ex) {
             return ResponseEntity.status(401).body("Invalid username or password");
+        }
+    }
+
+    /**
+     * Échange un refresh token valide contre un nouvel access token.
+     * Un nouveau refresh token est aussi renvoyé (rotation).
+     */
+    @PostMapping("/refresh")
+    public ResponseEntity<?> refresh(@RequestBody RefreshTokenRequest request) {
+        String refreshToken = request == null ? null : request.getRefreshToken();
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return ResponseEntity.badRequest().body("refreshToken is required");
+        }
+
+        try {
+            String username = jwtService.extractUsername(refreshToken);
+            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+
+            if (!jwtService.isRefreshTokenValid(refreshToken, userDetails)) {
+                return ResponseEntity.status(401).body("Invalid refresh token");
+            }
+
+            String newAccessToken = jwtService.generateAccessToken(userDetails);
+            String newRefreshToken = jwtService.generateRefreshToken(userDetails);
+            List<String> authorities = userDetails.getAuthorities().stream()
+                    .map(GrantedAuthority::getAuthority)
+                    .toList();
+
+            return ResponseEntity.ok(new AuthResponse(newAccessToken, newRefreshToken, "Bearer", userDetails.getUsername(), authorities));
+        } catch (JwtException | IllegalArgumentException | UsernameNotFoundException ex) {
+            return ResponseEntity.status(401).body("Invalid refresh token");
         }
     }
 
