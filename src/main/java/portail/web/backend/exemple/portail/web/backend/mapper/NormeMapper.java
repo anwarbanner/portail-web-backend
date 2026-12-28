@@ -29,6 +29,7 @@ public class NormeMapper {
                 norme.getPdfOriginalName(),
                 norme.getPdfContentType(),
                 norme.getPdfSize(),
+                norme.getPdfSourceName(),
                 idOf(norme.getStatut()), codeOf(norme.getStatut()),
                 idOf(norme.getDocumentType()), codeOf(norme.getDocumentType()),
                 idOf(norme.getCollection()), codeOf(norme.getCollection()),

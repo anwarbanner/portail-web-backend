@@ -23,6 +23,7 @@ public record NormeResponse(
         String pdfOriginalName,
         String pdfContentType,
         Long pdfSize,
+        String pdfFichier,
         Long statutId,
         String statutCode,
         Long documentTypeId,

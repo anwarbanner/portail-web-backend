@@ -73,6 +73,10 @@ public class Norme extends BaseTimestampEntity {
     @Column(name = "pdf_size")
     private Long pdfSize;
 
+    /** Nom du fichier PDF attendu (colonne "pdfFichier" de l'Excel), utilisé par l'import ZIP. */
+    @Column(name = "pdf_source_name", length = 255)
+    private String pdfSourceName;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "statut_id")
     private Statut statut;
@@ -259,6 +263,14 @@ public class Norme extends BaseTimestampEntity {
 
     public void setPdfSize(Long pdfSize) {
         this.pdfSize = pdfSize;
+    }
+
+    public String getPdfSourceName() {
+        return pdfSourceName;
+    }
+
+    public void setPdfSourceName(String pdfSourceName) {
+        this.pdfSourceName = pdfSourceName;
     }
 
     public Statut getStatut() {

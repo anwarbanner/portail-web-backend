@@ -52,6 +52,19 @@ public class NormePdfStorage {
         return new StoredPdf(filename, originalName, contentType, file.getSize());
     }
 
+    /** Enregistre un PDF déjà présent sur le disque (ex. extrait d'une archive ZIP). */
+    public StoredPdf store(Long normeId, Path source, String originalName) {
+        ensureDirectory();
+        String filename = "norme-" + normeId + "-" + UUID.randomUUID() + ".pdf";
+        Path target = resolve(filename);
+        try {
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            return new StoredPdf(filename, normalizeOriginalName(originalName), MediaType.APPLICATION_PDF_VALUE, Files.size(target));
+        } catch (IOException ex) {
+            throw new RuntimeException("Failed to store PDF", ex);
+        }
+    }
+
     public Resource loadAsResource(String pdfPath) {
         Path filePath = resolveExisting(pdfPath);
         try {

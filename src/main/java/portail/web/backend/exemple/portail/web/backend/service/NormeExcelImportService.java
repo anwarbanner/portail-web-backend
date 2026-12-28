@@ -6,10 +6,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import portail.web.backend.exemple.portail.web.backend.dto.NormeImportReport;
+import portail.web.backend.exemple.portail.web.backend.dto.NormeImportReport.CreatedLookup;
 import portail.web.backend.exemple.portail.web.backend.dto.NormeImportReport.NormeImportRowError;
 import portail.web.backend.exemple.portail.web.backend.entity.*;
 import portail.web.backend.exemple.portail.web.backend.exception.BadRequestException;
-import portail.web.backend.exemple.portail.web.backend.repository.*;
+import portail.web.backend.exemple.portail.web.backend.exception.ResourceNotFoundException;
+import portail.web.backend.exemple.portail.web.backend.repository.NormeRepository;
+import portail.web.backend.exemple.portail.web.backend.service.support.LookupCatalog;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -20,39 +23,11 @@ import java.util.*;
 public class NormeExcelImportService {
 
     private final NormeRepository normeRepository;
-    private final StatutRepository statutRepository;
-    private final DocumentTypeRepository documentTypeRepository;
-    private final NormeCollectionRepository normeCollectionRepository;
-    private final IndustrialBranchRepository industrialBranchRepository;
-    private final ProductFamilyRepository productFamilyRepository;
-    private final SubFamilyRepository subFamilyRepository;
-    private final Filter1Repository filter1Repository;
-    private final IcsLevel1Repository icsLevel1Repository;
-    private final IcsLevel2Repository icsLevel2Repository;
-    private final IcsLevel3Repository icsLevel3Repository;
+    private final LookupCatalog lookupCatalog;
 
-    public NormeExcelImportService(NormeRepository normeRepository,
-                                   StatutRepository statutRepository,
-                                   DocumentTypeRepository documentTypeRepository,
-                                   NormeCollectionRepository normeCollectionRepository,
-                                   IndustrialBranchRepository industrialBranchRepository,
-                                   ProductFamilyRepository productFamilyRepository,
-                                   SubFamilyRepository subFamilyRepository,
-                                   Filter1Repository filter1Repository,
-                                   IcsLevel1Repository icsLevel1Repository,
-                                   IcsLevel2Repository icsLevel2Repository,
-                                   IcsLevel3Repository icsLevel3Repository) {
+    public NormeExcelImportService(NormeRepository normeRepository, LookupCatalog lookupCatalog) {
         this.normeRepository = normeRepository;
-        this.statutRepository = statutRepository;
-        this.documentTypeRepository = documentTypeRepository;
-        this.normeCollectionRepository = normeCollectionRepository;
-        this.industrialBranchRepository = industrialBranchRepository;
-        this.productFamilyRepository = productFamilyRepository;
-        this.subFamilyRepository = subFamilyRepository;
-        this.filter1Repository = filter1Repository;
-        this.icsLevel1Repository = icsLevel1Repository;
-        this.icsLevel2Repository = icsLevel2Repository;
-        this.icsLevel3Repository = icsLevel3Repository;
+        this.lookupCatalog = lookupCatalog;
     }
 
     public enum OnDuplicate { SKIP, UPDATE }
@@ -65,12 +40,26 @@ public class NormeExcelImportService {
             "mandatory", "regulationspecifique",
             "statutcode", "documenttypecode", "collectioncode",
             "industrialbranchcode", "productfamilycode", "subfamilycode",
-            "filter1code", "icslevel1code", "icslevel2code", "icslevel3code"
+            "filter1code", "icslevel1code", "icslevel2code", "icslevel3code",
+            "pdffichier"
     );
 
-    @Transactional
+    /** En-têtes acceptés pour le nom du PDF associé (normalisés : minuscules, sans espaces). */
+    private static final List<String> PDF_FILE_HEADERS = List.of("pdffichier", "fichierpdf", "pdffile", "pdf");
+
     public NormeImportReport importFromExcel(MultipartFile file, OnDuplicate onDuplicate) {
+        return importFromExcel(file, onDuplicate, false);
+    }
+
+    /**
+     * @param autoCreateLookups si vrai, un code de complément de norme absent de la base (statutCode,
+     *                          collectionCode, icsLevel2Code…) est créé au lieu de rejeter la ligne.
+     *                          Le nom vient de la colonne optionnelle "&lt;type&gt;Nom" (ex. statutNom), sinon du code.
+     */
+    @Transactional
+    public NormeImportReport importFromExcel(MultipartFile file, OnDuplicate onDuplicate, boolean autoCreateLookups) {
         validateFile(file);
+        ImportContext ctx = new ImportContext(autoCreateLookups);
 
         try (Workbook workbook = new XSSFWorkbook(file.getInputStream())) {
             Sheet sheet = workbook.getSheetAt(0);
@@ -102,14 +91,14 @@ public class NormeExcelImportService {
                         if (onDuplicate == OnDuplicate.SKIP) {
                             skipped++;
                         } else {
-                            applyRow(existing.get(), row, colIndex);
+                            applyRow(existing.get(), row, colIndex, ctx);
                             normeRepository.save(existing.get());
                             updated++;
                         }
                     } else {
                         Norme norme = new Norme();
                         norme.setReference(reference);
-                        applyRow(norme, row, colIndex);
+                        applyRow(norme, row, colIndex, ctx);
                         normeRepository.save(norme);
                         created++;
                     }
@@ -119,7 +108,7 @@ public class NormeExcelImportService {
             }
 
             int totalRows = lastRow;
-            return new NormeImportReport(totalRows, created, updated, skipped, errors.size(), errors);
+            return new NormeImportReport(totalRows, created, updated, skipped, errors.size(), errors, ctx.created);
 
         } catch (BadRequestException ex) {
             throw ex;
@@ -128,7 +117,7 @@ public class NormeExcelImportService {
         }
     }
 
-    private void applyRow(Norme norme, Row row, Map<String, Integer> col) {
+    private void applyRow(Norme norme, Row row, Map<String, Integer> col, ImportContext ctx) {
         norme.setPublicationDate(getDate(row, col, "publicationdate"));
         norme.setTitreFr(getString(row, col, "titrefr"));
         norme.setTitreEn(getString(row, col, "titreen"));
@@ -141,28 +130,116 @@ public class NormeExcelImportService {
         norme.setPrintDate(getDate(row, col, "printdate"));
         norme.setRegulationSpecifique(getString(row, col, "regulationspecifique"));
 
+        // Colonne optionnelle : on ne touche à la valeur que si la colonne existe dans le fichier,
+        // pour qu'un ancien modèle sans cette colonne n'efface pas les noms déjà importés.
+        PDF_FILE_HEADERS.stream().filter(col::containsKey).findFirst()
+                .ifPresent(key -> norme.setPdfSourceName(normalizePdfFileName(getString(row, col, key))));
+
         Boolean includedInSub = getBoolean(row, col, "includedinsubscription");
         norme.setIncludedInSubscription(includedInSub != null && includedInSub);
 
         Boolean mandatory = getBoolean(row, col, "mandatory");
         norme.setMandatory(mandatory != null && mandatory);
 
-        norme.setStatut(resolveByCode(statutRepository::findByCode, getString(row, col, "statutcode")));
-        norme.setDocumentType(resolveByCode(documentTypeRepository::findByCode, getString(row, col, "documenttypecode")));
-        norme.setCollection(resolveByCode(normeCollectionRepository::findByCode, getString(row, col, "collectioncode")));
-        norme.setIndustrialBranch(resolveByCode(industrialBranchRepository::findByCode, getString(row, col, "industrialbranchcode")));
-        norme.setProductFamily(resolveByCode(productFamilyRepository::findByCode, getString(row, col, "productfamilycode")));
-        norme.setSubFamily(resolveByCode(subFamilyRepository::findByCode, getString(row, col, "subfamilycode")));
-        norme.setFilter1(resolveByCode(filter1Repository::findByCode, getString(row, col, "filter1code")));
-        norme.setIcsLevel1(resolveByCode(icsLevel1Repository::findByCode, getString(row, col, "icslevel1code")));
-        norme.setIcsLevel2(resolveByCode(icsLevel2Repository::findByCode, getString(row, col, "icslevel2code")));
-        norme.setIcsLevel3(resolveByCode(icsLevel3Repository::findByCode, getString(row, col, "icslevel3code")));
+        norme.setStatut((Statut) lookup(LookupType.STATUT, row, col, "statut", null, ctx));
+        norme.setDocumentType((DocumentType) lookup(LookupType.DOCUMENT_TYPE, row, col, "documenttype", null, ctx));
+        norme.setCollection((NormeCollection) lookup(LookupType.COLLECTION, row, col, "collection", null, ctx));
+        norme.setIndustrialBranch((IndustrialBranch) lookup(LookupType.INDUSTRIAL_BRANCH, row, col, "industrialbranch", null, ctx));
+        norme.setProductFamily((ProductFamily) lookup(LookupType.PRODUCT_FAMILY, row, col, "productfamily", null, ctx));
+        norme.setSubFamily((SubFamily) lookup(LookupType.SUB_FAMILY, row, col, "subfamily", null, ctx));
+        norme.setFilter1((Filter1) lookup(LookupType.FILTER1, row, col, "filter1", null, ctx));
+
+        // ICS : le niveau parent de la même ligne sert de parent au niveau suivant
+        IcsLevel1 ics1 = (IcsLevel1) lookup(LookupType.ICS_LEVEL1, row, col, "icslevel1", null, ctx);
+        IcsLevel2 ics2 = (IcsLevel2) lookup(LookupType.ICS_LEVEL2, row, col, "icslevel2", ics1, ctx);
+        IcsLevel3 ics3 = (IcsLevel3) lookup(LookupType.ICS_LEVEL3, row, col, "icslevel3", ics2, ctx);
+        norme.setIcsLevel1(ics1);
+        norme.setIcsLevel2(ics2);
+        norme.setIcsLevel3(ics3);
     }
 
-    private <T> T resolveByCode(java.util.function.Function<String, Optional<T>> finder, String code) {
-        if (code == null || code.isBlank()) return null;
-        return finder.apply(code.trim())
-                .orElseThrow(() -> new BadRequestException("Code introuvable: '" + code + "'"));
+    /**
+     * Ne garde que le nom du fichier (sans dossier) et ajoute ".pdf" s'il manque.
+     * Ex. "C:\\docs\\ISO-9001.pdf" → "ISO-9001.pdf", "NF-EN-1090" → "NF-EN-1090.pdf".
+     */
+    static String normalizePdfFileName(String value) {
+        if (value == null || value.isBlank()) return null;
+        String name = value.trim().replace('\\', '/');
+        name = name.substring(name.lastIndexOf('/') + 1).trim();
+        if (name.isEmpty()) return null;
+        if (!name.toLowerCase().endsWith(".pdf")) name = name + ".pdf";
+        if (name.length() > 255) {
+            throw new BadRequestException("pdfFichier dépasse 255 caractères : '" + value + "'");
+        }
+        return name;
+    }
+
+    // ── Compléments de norme ─────────────────────────────────────────────────
+
+    private static final class ImportContext {
+        final boolean autoCreate;
+        final List<CreatedLookup> created = new ArrayList<>();
+
+        ImportContext(boolean autoCreate) {
+            this.autoCreate = autoCreate;
+        }
+    }
+
+    /** Lit "&lt;prefix&gt;Code" (et "&lt;prefix&gt;Nom" / "&lt;prefix&gt;Name") puis résout ou crée le complément. */
+    private AbstractLookupEntity lookup(LookupType type, Row row, Map<String, Integer> col, String prefix,
+                                        AbstractLookupEntity parent, ImportContext ctx) {
+        String code = getString(row, col, prefix + "code");
+        String name = Optional.ofNullable(getString(row, col, prefix + "nom")).orElse(getString(row, col, prefix + "name"));
+        return resolveLookup(type, code, name, parent, ctx);
+    }
+
+    private AbstractLookupEntity resolveLookup(LookupType type, String rawCode, String name,
+                                               AbstractLookupEntity parent, ImportContext ctx) {
+        if (rawCode == null || rawCode.isBlank()) return null;
+        String code = rawCode.trim();
+
+        Optional<AbstractLookupEntity> found = lookupCatalog.findByCode(type, code);
+        if (found.isPresent()) return found.get();
+
+        LookupType parentType = lookupCatalog.parentType(type);
+        // ICS saisi en suffixe ("020") avec le parent de la ligne : on cherche le code complet ("01.020")
+        if (parentType != null && parent != null) {
+            String fullCode = lookupCatalog.normalizeCode(type, code, parent.getId());
+            found = lookupCatalog.findByCode(type, fullCode);
+            if (found.isPresent()) return found.get();
+        }
+
+        if (!ctx.autoCreate) {
+            throw new BadRequestException("Code introuvable: '" + code + "'");
+        }
+
+        // Création : pour un ICS sans parent sur la ligne, le parent est déduit du code complet ("01.020" → "01")
+        if (parentType != null && parent == null) {
+            if (!code.contains(".")) {
+                throw new BadRequestException("Impossible de créer " + type + " '" + code
+                        + "' : indiquez le niveau ICS parent sur la ligne ou un code complet (ex. '01.020')");
+            }
+            parent = resolveLookup(parentType, code.substring(0, code.lastIndexOf('.')), null, null, ctx);
+        }
+
+        Long parentId = parent == null ? null : parent.getId();
+        String normalizedCode = lookupCatalog.normalizeCode(type, code, parentId);
+        String finalName = (name == null || name.isBlank()) ? normalizedCode : name.trim();
+        if (normalizedCode.length() > 100 || finalName.length() > 180) {
+            throw new BadRequestException("Code ou nom trop long pour créer " + type + " '" + normalizedCode + "'");
+        }
+
+        AbstractLookupEntity entity = lookupCatalog.newEntity(type);
+        entity.setCode(normalizedCode);
+        entity.setName(finalName);
+        try {
+            lookupCatalog.attachParent(entity, type, parentId);
+        } catch (ResourceNotFoundException ex) {
+            throw new BadRequestException(ex.getMessage());
+        }
+        AbstractLookupEntity saved = lookupCatalog.repository(type).save(entity);
+        ctx.created.add(new CreatedLookup(type.name(), saved.getCode(), saved.getName()));
+        return saved;
     }
 
     private Map<String, Integer> buildColumnIndex(Row headerRow) {

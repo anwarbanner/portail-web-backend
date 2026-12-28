@@ -12,6 +12,18 @@ import java.util.Optional;
 
 public interface NormeRepository extends JpaRepository<Norme, Long>, JpaSpecificationExecutor<Norme> {
     boolean existsByReference(String reference);
+
+    /** Vue légère utilisée par l'import ZIP des PDF (évite de charger les relations). */
+    interface PdfIndexView {
+        Long getId();
+        String getReference();
+        String getPdfSourceName();
+        String getPdfPath();
+    }
+
+    @org.springframework.data.jpa.repository.Query(
+            "select n.id as id, n.reference as reference, n.pdfSourceName as pdfSourceName, n.pdfPath as pdfPath from Norme n")
+    java.util.List<PdfIndexView> findPdfIndex();
     Optional<Norme> findByReference(String reference);
 
     @EntityGraph(attributePaths = {

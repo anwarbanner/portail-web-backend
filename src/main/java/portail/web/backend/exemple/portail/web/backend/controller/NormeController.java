@@ -117,9 +117,10 @@ public class NormeController {
     @PreAuthorize("hasRole('ADMIN')")
     public NormeImportReport importExcel(
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "onDuplicate", defaultValue = "SKIP") OnDuplicate onDuplicate
+            @RequestParam(value = "onDuplicate", defaultValue = "SKIP") OnDuplicate onDuplicate,
+            @RequestParam(value = "autoCreateLookups", defaultValue = "false") boolean autoCreateLookups
     ) {
-        return normeExcelImportService.importFromExcel(file, onDuplicate);
+        return normeExcelImportService.importFromExcel(file, onDuplicate, autoCreateLookups);
     }
 }
 

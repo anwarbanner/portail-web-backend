@@ -114,7 +114,18 @@ public class NormeService {
         Norme norme = normeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Norme not found with id=" + id));
 
-        NormePdfStorage.StoredPdf stored = normePdfStorage.store(id, file);
+        return attachStoredPdf(norme, normePdfStorage.store(id, file));
+    }
+
+    /** Associe à la norme un PDF présent sur le disque (import ZIP en masse). Remplace l'éventuel PDF existant. */
+    @Transactional
+    public NormeResponse attachPdf(Long id, java.nio.file.Path pdfFile, String originalName) {
+        Norme norme = normeRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Norme not found with id=" + id));
+        return attachStoredPdf(norme, normePdfStorage.store(id, pdfFile, originalName));
+    }
+
+    private NormeResponse attachStoredPdf(Norme norme, NormePdfStorage.StoredPdf stored) {
         String previousPath = norme.getPdfPath();
 
         try {

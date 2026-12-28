@@ -82,7 +82,7 @@ NormeControllerMvcTest {
     private NormeResponse minimalResponse() {
         return new NormeResponse(
                 1L, "ISO-001", null, "Titre FR", null, null, null, null, null,
-                false, null, null, null, false, null, false, null, null, null,
+                false, null, null, null, false, null, false, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null,
                 null, null
@@ -242,7 +242,7 @@ NormeControllerMvcTest {
     @Test
     void importExcel_fichierValide_retourne200AvecRapport() throws Exception {
         NormeImportReport rapport = new NormeImportReport(5, 5, 0, 0, 0, List.of());
-        when(normeExcelImportService.importFromExcel(any(), any())).thenReturn(rapport);
+        when(normeExcelImportService.importFromExcel(any(), any(), eq(false))).thenReturn(rapport);
 
         MockMultipartFile file = new MockMultipartFile(
                 "file", "normes.xlsx",
@@ -254,5 +254,22 @@ NormeControllerMvcTest {
                 .andExpect(jsonPath("$.totalRows").value(5))
                 .andExpect(jsonPath("$.created").value(5))
                 .andExpect(jsonPath("$.errors").value(0));
+    }
+
+    @Test
+    void importExcel_autoCreateLookups_estTransmisAuService() throws Exception {
+        NormeImportReport rapport = new NormeImportReport(1, 1, 0, 0, 0, List.of(),
+                List.of(new NormeImportReport.CreatedLookup("STATUT", "NOUVEAU", "Nouveau")));
+        when(normeExcelImportService.importFromExcel(any(), any(), eq(true))).thenReturn(rapport);
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "normes.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                new byte[1]);
+
+        mockMvc.perform(multipart("/api/normes/import/excel").file(file).param("autoCreateLookups", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdLookups[0].type").value("STATUT"))
+                .andExpect(jsonPath("$.createdLookups[0].code").value("NOUVEAU"));
     }
 }

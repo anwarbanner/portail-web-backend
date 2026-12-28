@@ -135,10 +135,10 @@ class FlywayMigrationTest {
     // ── Tests : complétude des migrations ────────────────────────────────────
 
     @Test
-    void allSixMigrationsShouldBeAppliedWithSuccess() {
+    void allSevenMigrationsShouldBeAppliedWithSuccess() {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied)
-                .hasSize(6)
+                .hasSize(7)
                 .extracting(MigrationInfo::getState)
                 .allMatch(state -> state == MigrationState.SUCCESS);
     }
@@ -148,7 +148,7 @@ class FlywayMigrationTest {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied)
                 .extracting(info -> info.getVersion().toString())
-                .containsExactly("1", "2", "3", "4", "5", "6");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
     }
 
     // ── V1 ───────────────────────────────────────────────────────────────────
@@ -191,6 +191,13 @@ class FlywayMigrationTest {
         assertColumnExists("normes", "pdf_original_name");
         assertColumnExists("normes", "pdf_content_type");
         assertColumnExists("normes", "pdf_size");
+    }
+
+    // ── V7 ───────────────────────────────────────────────────────────────────
+
+    @Test
+    void v7_pdfSourceNameColumnShouldBeAddedToNormes() throws SQLException {
+        assertColumnExists("normes", "pdf_source_name");
     }
 
     // ── V5 ───────────────────────────────────────────────────────────────────
